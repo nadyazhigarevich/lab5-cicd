@@ -1,0 +1,23 @@
+name: Manual rollback # ручной откат на выбранный коммит
+
+on: # что запускает пайплайн
+  workflow_dispatch: # только ручной запуск
+    inputs: # параметры запуска
+      sha: # коммит для отката
+        description: Полный SHA коммита # подпись на странице запуска
+        required: true # поле обязательно
+        type: string # текстовое поле
+
+permissions: # права токена GitHub
+  contents: read # читать код
+
+jobs: # этапы пайплайна
+  rollback: # единственный этап
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - run: node scripts/deploy.js # разворачиваем выбранный коммит
+        env: # параметры скрипта
+          DEPLOY_HOOK: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK }} # секретный адрес деплоя
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          DEPLOY_SHA: ${{ inputs.sha }} # коммит из формы запуска

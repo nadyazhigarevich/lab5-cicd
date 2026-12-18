@@ -1,0 +1,31 @@
+services: # сервисы, которые создаст Render
+  - type: web # тестовое окружение
+    name: lab5-staging # имя сервиса
+    runtime: docker # сборка из Dockerfile
+    plan: free # бесплатный тариф
+    autoDeployTrigger: "off" # деплоем управляет только пайплайн
+    healthCheckPath: /health # адрес проверки здоровья
+    envVars: # переменные окружения
+      - key: DATABASE_URL # строка подключения к базе staging
+        sync: false # значение вводится вручную в панели Render
+      - key: JWT_SECRET # секрет подписи токенов
+        generateValue: true # Render сгенерирует случайное значение
+      - key: METRICS_TOKEN # токен доступа к метрикам
+        sync: false # значение вводится вручную в панели Render
+      - key: TRUST_PROXY # приложение работает за прокси Render
+        value: "1" # включаем чтение настоящего IP
+  - type: web # боевое окружение
+    name: lab5-production # имя сервиса
+    runtime: docker # сборка из Dockerfile
+    plan: free # бесплатный тариф
+    autoDeployTrigger: "off" # деплоем управляет только пайплайн
+    healthCheckPath: /health # адрес проверки здоровья
+    envVars: # переменные окружения
+      - key: DATABASE_URL # строка подключения к базе production
+        sync: false # значение вводится вручную в панели Render
+      - key: JWT_SECRET # секрет подписи токенов
+        generateValue: true # Render сгенерирует случайное значение
+      - key: METRICS_TOKEN # токен доступа к метрикам
+        sync: false # значение вводится вручную в панели Render
+      - key: TRUST_PROXY # приложение работает за прокси Render
+        value: "1" # включаем чтение настоящего IP

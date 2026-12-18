@@ -1,0 +1,127 @@
+name: CI-CD # имя пайплайна
+
+on: # что запускает пайплайн
+  push: # запуск по git push
+    branches: [main] # только в ветку main
+  workflow_dispatch: # ручной запуск со страницы Actions
+    inputs: # параметры ручного запуска
+      simulate_failure: # демонстрация автоматического отката
+        description: Сломать проверку после деплоя в production # подпись на странице запуска
+        type: boolean # флажок
+        default: false # по умолчанию выключен
+
+concurrency: # защита от параллельных деплоев
+  group: deploy # все запуски в одной очереди
+  cancel-in-progress: false # начатый деплой не прерываем
+
+permissions: # права токена GitHub
+  contents: read # читать код
+  actions: read # читать историю запусков для поиска версии отката
+
+env: # общие переменные
+  NODE_VERSION: "22" # версия Node.js
+
+jobs: # этапы пайплайна
+  build: # этап 1: сборка
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/setup-node@v4 # ставим Node.js
+        with: # параметры шага
+          node-version: ${{ env.NODE_VERSION }} # нужная версия
+          cache: npm # кешируем пакеты
+      - run: npm ci # ставим зависимости строго по lock-файлу
+      - run: docker build -t lab5:${{ github.sha }} . # собираем Docker-образ
+
+  unit-tests: # этап 2: юнит-тесты
+    needs: build # только после успешной сборки
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/setup-node@v4 # ставим Node.js
+        with: # параметры шага
+          node-version: ${{ env.NODE_VERSION }} # нужная версия
+          cache: npm # кешируем пакеты
+      - run: npm ci # ставим зависимости
+      - run: npm run test:unit # запускаем юнит-тесты
+
+  deploy-staging: # этап 3: деплой на тестовое окружение
+    needs: unit-tests # только после юнит-тестов
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - run: node scripts/deploy.js # запускаем деплой и ждём новую версию
+        env: # параметры скрипта
+          DEPLOY_HOOK: ${{ secrets.RENDER_STAGING_DEPLOY_HOOK }} # секретный адрес деплоя
+          APP_URL: ${{ vars.STAGING_URL }} # адрес staging
+          DEPLOY_SHA: ${{ github.sha }} # разворачиваемый коммит
+
+  integration-tests: # этап 4: дополнительное тестирование
+    needs: deploy-staging # только после деплоя на staging
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    services: # дополнительные контейнеры
+      postgres: # настоящая база для тестов
+        image: postgres:16-alpine # образ PostgreSQL
+        env: # настройки базы
+          POSTGRES_USER: lab # пользователь
+          POSTGRES_PASSWORD: lab # учебный пароль только для CI
+          POSTGRES_DB: jwt_test # имя базы
+        ports: # проброс портов
+          - 5432:5432 # стандартный порт
+        options: >- # ждём готовности базы
+          --health-cmd "pg_isready -U lab" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/setup-node@v4 # ставим Node.js
+        with: # параметры шага
+          node-version: ${{ env.NODE_VERSION }} # нужная версия
+          cache: npm # кешируем пакеты
+      - run: npm ci # ставим зависимости
+      - run: npm run test:integration # тесты приложения с настоящей БД
+        env: # параметры тестов
+          DATABASE_URL: postgres://lab:lab@localhost:5432/jwt_test # адрес тестовой базы
+      - run: npm run test:staging # сквозной тест развёрнутого staging
+        env: # параметры тестов
+          STAGING_URL: ${{ vars.STAGING_URL }} # адрес staging
+      - run: node scripts/monitor.js # проверяем показатели staging
+        env: # параметры скрипта
+          APP_URL: ${{ vars.STAGING_URL }} # адрес staging
+          METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }} # токен метрик
+
+  deploy-production: # этап 5: деплой в продакшн
+    needs: integration-tests # только после всех тестов
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    environment: production # окружение видно в интерфейсе GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - run: node scripts/deploy.js # запускаем деплой и ждём новую версию
+        env: # параметры скрипта
+          DEPLOY_HOOK: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK }} # секретный адрес деплоя
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          DEPLOY_SHA: ${{ github.sha }} # разворачиваемый коммит
+      - run: node scripts/monitor.js # этап 6: мониторинг после деплоя
+        env: # параметры скрипта
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }} # токен метрик
+      - name: Simulated failure # имитация критической проблемы
+        if: ${{ inputs.simulate_failure }} # только если отмечен флажок
+        run: exit 1 # роняем этап, чтобы запустился откат
+
+  rollback: # этап 7: автоматический откат
+    needs: deploy-production # следит за деплоем в продакшн
+    if: ${{ failure() && needs.deploy-production.result == 'failure' }} # только если продакшн-этап упал
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - name: Find last good commit # ищем коммит последнего успешного запуска
+        id: last-good # имя шага для ссылок на результат
+        env: # параметры шага
+          GH_TOKEN: ${{ github.token }} # токен для утилиты gh
+        run: echo "sha=$(gh run list --workflow ci-cd.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha')" >> "$GITHUB_OUTPUT" # сохраняем найденный коммит
+      - name: Deploy last good commit # разворачиваем его обратно
+        if: ${{ steps.last-good.outputs.sha != '' }} # при первом запуске откатываться некуда
+        run: node scripts/deploy.js # запускаем деплой и ждём версию
+        env: # параметры скрипта
+          DEPLOY_HOOK: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK }} # секретный адрес деплоя
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          DEPLOY_SHA: ${{ steps.last-good.outputs.sha }} # коммит для отката

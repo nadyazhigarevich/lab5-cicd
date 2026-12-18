@@ -1,0 +1,19 @@
+name: Monitoring # регулярная проверка продакшна
+
+on: # что запускает пайплайн
+  schedule: # запуск по расписанию
+    - cron: "0 */6 * * *" # каждые 6 часов
+  workflow_dispatch: # ручной запуск
+
+permissions: # права токена GitHub
+  contents: read # читать код
+
+jobs: # этапы пайплайна
+  monitor: # единственный этап
+    runs-on: ubuntu-latest # виртуальная машина GitHub
+    steps: # шаги этапа
+      - uses: actions/checkout@v4 # скачиваем код
+      - run: node scripts/monitor.js # проверяем здоровье и показатели
+        env: # параметры скрипта
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }} # токен метрик
