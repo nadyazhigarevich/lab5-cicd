@@ -1,3 +1,5 @@
+# Мониторинг production: по расписанию и вручную проверяет /health и /metrics.
+# Красный запуск означает, что сервис недоступен или ошибок 5xx больше 5%.
 name: Monitoring # регулярная проверка продакшна
 
 on: # что запускает пайплайн
@@ -12,7 +14,7 @@ jobs: # этапы пайплайна
   monitor: # единственный этап
     runs-on: ubuntu-latest # виртуальная машина GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/checkout@v5 # скачиваем код
       - run: node scripts/monitor.js # проверяем здоровье и показатели
         env: # параметры скрипта
           APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production

@@ -1,3 +1,6 @@
+# Главный пайплайн. После git push в main этапы идут по цепочке:
+# сборка -> юнит-тесты -> staging -> интеграционные тесты -> production -> мониторинг.
+# Если этап production упал, запускается rollback: он возвращает предыдущую рабочую версию.
 name: CI-CD # имя пайплайна
 
 on: # что запускает пайплайн
@@ -25,8 +28,8 @@ jobs: # этапы пайплайна
   build: # этап 1: сборка
     runs-on: ubuntu-latest # виртуальная машина GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
-      - uses: actions/setup-node@v4 # ставим Node.js
+      - uses: actions/checkout@v5 # скачиваем код
+      - uses: actions/setup-node@v5 # ставим Node.js
         with: # параметры шага
           node-version: ${{ env.NODE_VERSION }} # нужная версия
           cache: npm # кешируем пакеты
@@ -37,8 +40,8 @@ jobs: # этапы пайплайна
     needs: build # только после успешной сборки
     runs-on: ubuntu-latest # виртуальная машина GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
-      - uses: actions/setup-node@v4 # ставим Node.js
+      - uses: actions/checkout@v5 # скачиваем код
+      - uses: actions/setup-node@v5 # ставим Node.js
         with: # параметры шага
           node-version: ${{ env.NODE_VERSION }} # нужная версия
           cache: npm # кешируем пакеты
@@ -49,7 +52,7 @@ jobs: # этапы пайплайна
     needs: unit-tests # только после юнит-тестов
     runs-on: ubuntu-latest # виртуальная машина GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/checkout@v5 # скачиваем код
       - run: node scripts/deploy.js # запускаем деплой и ждём новую версию
         env: # параметры скрипта
           DEPLOY_HOOK: ${{ secrets.RENDER_STAGING_DEPLOY_HOOK }} # секретный адрес деплоя
@@ -71,8 +74,8 @@ jobs: # этапы пайплайна
         options: >- # ждём готовности базы
           --health-cmd "pg_isready -U lab" --health-interval 5s --health-timeout 5s --health-retries 10
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
-      - uses: actions/setup-node@v4 # ставим Node.js
+      - uses: actions/checkout@v5 # скачиваем код
+      - uses: actions/setup-node@v5 # ставим Node.js
         with: # параметры шага
           node-version: ${{ env.NODE_VERSION }} # нужная версия
           cache: npm # кешируем пакеты
@@ -93,7 +96,7 @@ jobs: # этапы пайплайна
     runs-on: ubuntu-latest # виртуальная машина GitHub
     environment: production # окружение видно в интерфейсе GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/checkout@v5 # скачиваем код
       - run: node scripts/deploy.js # запускаем деплой и ждём новую версию
         env: # параметры скрипта
           DEPLOY_HOOK: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK }} # секретный адрес деплоя
@@ -112,16 +115,24 @@ jobs: # этапы пайплайна
     if: ${{ failure() && needs.deploy-production.result == 'failure' }} # только если продакшн-этап упал
     runs-on: ubuntu-latest # виртуальная машина GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
-      - name: Find last good commit # ищем коммит последнего успешного запуска
+      - uses: actions/checkout@v5 # скачиваем код
+      - name: Find previous good commit # ищем последний успешный коммит, отличный от сломанного
         id: last-good # имя шага для ссылок на результат
         env: # параметры шага
           GH_TOKEN: ${{ github.token }} # токен для утилиты gh
-        run: echo "sha=$(gh run list --workflow ci-cd.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha')" >> "$GITHUB_OUTPUT" # сохраняем найденный коммит
-      - name: Deploy last good commit # разворачиваем его обратно
-        if: ${{ steps.last-good.outputs.sha != '' }} # при первом запуске откатываться некуда
+          BAD_SHA: ${{ github.sha }} # сломанный коммит, на него откатываться нельзя
+        run: | # берём первый успешный запуск с другим коммитом
+          SHA=$(gh run list --workflow ci-cd.yml --branch main --status success --limit 50 --json headSha --jq "[.[].headSha | select(. != \"$BAD_SHA\")][0] // \"\"")
+          if [ -z "$SHA" ]; then echo "::error::Нет предыдущей успешной версии, откатываться некуда"; exit 1; fi
+          echo "Откат: $BAD_SHA -> $SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+      - name: Deploy previous good commit # разворачиваем его обратно
         run: node scripts/deploy.js # запускаем деплой и ждём версию
         env: # параметры скрипта
           DEPLOY_HOOK: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK }} # секретный адрес деплоя
           APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
           DEPLOY_SHA: ${{ steps.last-good.outputs.sha }} # коммит для отката
+      - run: node scripts/monitor.js # убеждаемся, что после отката production здоров
+        env: # параметры скрипта
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }} # токен метрик

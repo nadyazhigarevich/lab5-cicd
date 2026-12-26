@@ -2,14 +2,32 @@
 const { APP_URL, METRICS_TOKEN } = process.env // параметры передаёт пайплайн
 const MAX_ERROR_RATE = Number(process.env.MAX_ERROR_RATE) || 0.05 // допустимая доля ошибок 5xx
 
+const ATTEMPTS = Number(process.env.MONITOR_ATTEMPTS) || 6 // сколько раз пробуем разбудить сервис
+const RETRY_MS = Number(process.env.MONITOR_RETRY_MS) || 15000 // пауза между попытками
+
+const getHealth = async () => { // бесплатный Render засыпает и при пробуждении может ответить 502
+    for (let attempt = 1; ; attempt++) { // повторяем до успеха или до последней попытки
+        let reason // причина неудачи
+        try { // запрос может оборваться
+            const response = await fetch(`${APP_URL}/health`, { signal: AbortSignal.timeout(60000) }) // проверяем /health
+            if (response.ok) return response // сервис здоров
+            reason = `health check returned ${response.status}` // сервис ответил ошибкой
+        } catch (err) { // сеть или таймаут
+            reason = `health check failed: ${err.message}` // запоминаем причину
+        } // конец обработки
+        if (attempt >= ATTEMPTS) throw new Error(reason) // попытки кончились: это настоящая проблема
+        console.log(`${reason}, retry ${attempt}/${ATTEMPTS - 1}`) // показываем повтор в логе
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS)) // ждём перед повтором
+    } // конец цикла
+} // конец функции
+
 const sumMetric = (text, name, filter = () => true) => text // суммируем значения метрики
     .split('\n') // делим ответ на строки
     .filter((line) => line.startsWith(name) && filter(line)) // оставляем нужные строки
     .reduce((sum, line) => sum + Number(line.split(' ').pop()), 0) // складываем числа в конце строк
 
 const main = async () => { // основной сценарий
-    const health = await fetch(`${APP_URL}/health`, { signal: AbortSignal.timeout(60000) }) // проверяем /health
-    if (!health.ok) throw new Error(`health check returned ${health.status}`) // сервис нездоров
+    const health = await getHealth() // проверяем /health с повторами
     const response = await fetch(`${APP_URL}/metrics`, { headers: { authorization: `Bearer ${METRICS_TOKEN}` }, signal: AbortSignal.timeout(60000) }) // запрашиваем метрики
     if (!response.ok) throw new Error(`metrics returned ${response.status}`) // метрики недоступны
     const text = await response.text() // текст в формате Prometheus

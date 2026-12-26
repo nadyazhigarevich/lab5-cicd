@@ -1,3 +1,4 @@
+# Ручной откат: разворачивает в production коммит, SHA которого введён в форме.
 name: Manual rollback # ручной откат на выбранный коммит
 
 on: # что запускает пайплайн
@@ -8,6 +9,10 @@ on: # что запускает пайплайн
         required: true # поле обязательно
         type: string # текстовое поле
 
+concurrency: # общая очередь с основным пайплайном
+  group: deploy # откат и обычный деплой не идут одновременно
+  cancel-in-progress: false # начатый деплой не прерываем
+
 permissions: # права токена GitHub
   contents: read # читать код
 
@@ -15,9 +20,13 @@ jobs: # этапы пайплайна
   rollback: # единственный этап
     runs-on: ubuntu-latest # виртуальная машина GitHub
     steps: # шаги этапа
-      - uses: actions/checkout@v4 # скачиваем код
+      - uses: actions/checkout@v5 # скачиваем код
       - run: node scripts/deploy.js # разворачиваем выбранный коммит
         env: # параметры скрипта
           DEPLOY_HOOK: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK }} # секретный адрес деплоя
           APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
           DEPLOY_SHA: ${{ inputs.sha }} # коммит из формы запуска
+      - run: node scripts/monitor.js # убеждаемся, что после отката production здоров
+        env: # параметры скрипта
+          APP_URL: ${{ vars.PRODUCTION_URL }} # адрес production
+          METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }} # токен метрик

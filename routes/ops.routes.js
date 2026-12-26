@@ -3,6 +3,8 @@ const { Router } = require('express') // подключаем маршрутиз
 const db = require('../db') // подключаем пул соединений с БД
 const { register } = require('../middleware/metrics.middleware') // подключаем реестр метрик
 
+const RELEASE = '1.1' // номер релиза: меняем его, чтобы на демонстрации видеть деплой и откат
+
 const router = new Router() // создаём маршрутизатор
 
 const safeEqual = (a, b) => { // сравнение строк за постоянное время
@@ -15,7 +17,7 @@ router.get('/health', async (req, res) => { // проверка работосп
     const version = process.env.RENDER_GIT_COMMIT || 'local' // коммит, который сейчас запущен
     try { // проверяем связь с БД
         await db.query('SELECT 1') // простейший запрос
-        res.json({ status: 'ok', version }) // всё работает
+        res.json({ status: 'ok', release: RELEASE, version }) // всё работает
     } catch (err) { // БД недоступна
         res.status(503).json({ status: 'db_unavailable', version }) // ответ 503 для хостинга и мониторинга
     } // конец проверки

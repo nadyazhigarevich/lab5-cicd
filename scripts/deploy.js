@@ -14,6 +14,7 @@ const runningVersion = async () => { // узнаём версию работаю
 
 const main = async () => { // основной сценарий
     if (!DEPLOY_HOOK || !APP_URL || !DEPLOY_SHA) throw new Error('DEPLOY_HOOK, APP_URL and DEPLOY_SHA are required') // проверяем параметры
+    if (!/^[0-9a-f]{40}$/.test(DEPLOY_SHA)) throw new Error('DEPLOY_SHA must be a full 40-character commit SHA') // короткий SHA никогда не совпадёт с версией из /health
     if (await runningVersion() === DEPLOY_SHA) return console.log(`${DEPLOY_SHA} is already running`) // нужная версия уже работает
     const hook = new URL(DEPLOY_HOOK) // разбираем адрес хука
     hook.searchParams.set('ref', DEPLOY_SHA) // просим Render развернуть конкретный коммит
